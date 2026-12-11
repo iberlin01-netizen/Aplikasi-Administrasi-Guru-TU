@@ -1,0 +1,8 @@
+{
+  "name": "GURU DIGITAL",
+  "description": "Aplikasi yang digunakan untuk melengkapi Administrasi Guru dan TU di SMPN 10 Satu Atap Paguyaman secara Digital. ",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

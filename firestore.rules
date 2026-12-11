@@ -1,0 +1,312 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerId(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidJenjang(val) {
+      return val is string && val in ['PAUD', 'SD', 'SMP', 'SMA', 'SMK'];
+    }
+
+    function isValidFase(val) {
+      return val is string && val in ['Fondasi', 'A', 'B', 'C', 'D', 'E', 'F'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidTeacherProfile(data) {
+      return data.keys().hasAll(['uid', 'namaGuru', 'email', 'jenjang', 'aiProvider', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'namaGuru', 'nip', 'namaSekolah', 'npsn',
+          'jenjang', 'kabupatenKota', 'provinsi', 'email',
+          'aiProvider', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.namaGuru is string && data.namaGuru.size() >= 1 && data.namaGuru.size() <= 120
+        && (!('nip' in data) || (data.nip is string && data.nip.size() <= 40))
+        && (!('namaSekolah' in data) || (data.namaSekolah is string && data.namaSekolah.size() <= 160))
+        && (!('npsn' in data) || (data.npsn is string && data.npsn.size() <= 20))
+        && isValidJenjang(data.jenjang)
+        && (!('kabupatenKota' in data) || (data.kabupatenKota is string && data.kabupatenKota.size() <= 100))
+        && (!('provinsi' in data) || (data.provinsi is string && data.provinsi.size() <= 100))
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.aiProvider is string && data.aiProvider in ['gemini', 'openai']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLearningDocument(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'type', 'title', 'jenjang', 'fase',
+          'mataPelajaran', 'status', 'isTemplate', 'isShared',
+          'version', 'content', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'type', 'title', 'jenjang', 'fase',
+          'kelas', 'semester', 'tahunAjaran', 'mataPelajaran', 'topik',
+          'status', 'isTemplate', 'isShared', 'version', 'content',
+          'paperConfig', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.type is string && data.type in ['modul_ajar', 'lkpd', 'modul_dan_lkpd', 'materi']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && isValidJenjang(data.jenjang)
+        && isValidFase(data.fase)
+        && (!('kelas' in data) || (data.kelas is string && data.kelas.size() <= 40))
+        && (!('semester' in data) || (data.semester is string && data.semester.size() <= 40))
+        && (!('tahunAjaran' in data) || (data.tahunAjaran is string && data.tahunAjaran.size() <= 30))
+        && data.mataPelajaran is string && data.mataPelajaran.size() >= 1 && data.mataPelajaran.size() <= 120
+        && (!('topik' in data) || (data.topik is string && data.topik.size() <= 240))
+        && data.status is string && data.status in ['draft', 'final', 'archived']
+        && data.isTemplate is bool
+        && data.isShared is bool
+        && data.version is number && data.version >= 1 && data.version <= 100000
+        && data.content is map
+        && (!('paperConfig' in data) || (data.paperConfig is map))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentRevision(data, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'documentId', 'version', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'documentId', 'version', 'summary', 'snapshotTitle', 'createdAt'])
+        && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.documentId is string && data.documentId == docId
+        && data.version is number && data.version >= 1
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300
+        && (!('snapshotTitle' in data) || (data.snapshotTitle is string && data.snapshotTitle.size() <= 240))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCpEntry(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'isOfficial', 'jenjang', 'fase',
+          'mataPelajaran', 'elemen', 'bunyiCp', 'sumberDokumen',
+          'tahun', 'statusVerifikasi', 'tujuanPembelajaran',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'isOfficial', 'jenjang', 'fase',
+          'mataPelajaran', 'elemen', 'kodeCp', 'bunyiCp',
+          'sumberDokumen', 'tahun', 'statusVerifikasi',
+          'tujuanPembelajaran', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.isOfficial is bool && data.isOfficial == false
+        && isValidJenjang(data.jenjang)
+        && isValidFase(data.fase)
+        && data.mataPelajaran is string && data.mataPelajaran.size() >= 1 && data.mataPelajaran.size() <= 120
+        && data.elemen is string && data.elemen.size() >= 1 && data.elemen.size() <= 160
+        && (!('kodeCp' in data) || (data.kodeCp is string && data.kodeCp.size() <= 60))
+        && data.bunyiCp is string && data.bunyiCp.size() >= 1 && data.bunyiCp.size() <= 4000
+        && data.sumberDokumen is string && data.sumberDokumen.size() >= 1 && data.sumberDokumen.size() <= 240
+        && data.tahun is string && data.tahun.size() >= 2 && data.tahun.size() <= 20
+        && data.statusVerifikasi is string && data.statusVerifikasi in ['unggah_guru', 'referensi_ai']
+        && data.tujuanPembelajaran is list && data.tujuanPembelajaran.size() <= 25
+        && (data.tujuanPembelajaran.size() == 0 || data.tujuanPembelajaran[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaAsset(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'category', 'sourceType', 'storageUrl', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'category', 'sourceType',
+          'storageUrl', 'svgContent', 'caption', 'sourceAttribution',
+          'jenjang', 'mataPelajaran', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.category is string && data.category in ['ilustrasi', 'diagram', 'infografis', 'foto', 'poster', 'logo_sekolah', 'video']
+        && data.sourceType is string && data.sourceType in ['upload', 'ai_svg', 'preset', 'web']
+        && data.storageUrl is string && data.storageUrl.size() <= 1000
+        && (!('svgContent' in data) || (data.svgContent is string && data.svgContent.size() <= 50000))
+        && (!('caption' in data) || (data.caption is string && data.caption.size() <= 500))
+        && (!('sourceAttribution' in data) || (data.sourceAttribution is string && data.sourceAttribution.size() <= 300))
+        && (!('jenjang' in data) || (data.jenjang is string && data.jenjang.size() <= 20))
+        && (!('mataPelajaran' in data) || (data.mataPelajaran is string && data.mataPelajaran.size() <= 120))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'action', 'category', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'action', 'documentId', 'documentTitle', 'category', 'details', 'createdAt'])
+        && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && (!('documentId' in data) || (data.documentId is string && data.documentId.size() <= 128))
+        && (!('documentTitle' in data) || (data.documentTitle is string && data.documentTitle.size() <= 240))
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && (!('details' in data) || (data.details is string && data.details.size() <= 500))
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Teacher Profiles (PII Strictly Isolated to Owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerId(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwnerId(userId)
+        && isValidTeacherProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwnerId(userId)
+        && isValidTeacherProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'namaGuru', 'nip', 'namaSekolah', 'npsn', 'jenjang',
+          'kabupatenKota', 'provinsi', 'email', 'aiProvider', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 2. Learning Documents (Modul Ajar, LKPD, Materi)
+    match /documents/{docId} {
+      allow get: if isValidId(docId) && isSignedIn() && (
+        existing().ownerId == request.auth.uid || existing().isShared == true
+      );
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(docId)
+        && isVerifiedUser()
+        && isValidLearningDocument(incoming())
+        && incoming().id == docId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidLearningDocument(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'jenjang', 'fase', 'kelas', 'semester', 'tahunAjaran',
+          'mataPelajaran', 'topik', 'status', 'isTemplate', 'isShared',
+          'version', 'content', 'paperConfig', 'updatedAt'
+        ]);
+      allow delete: if isValidId(docId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      // Document Revisions Subcollection (Master Gate checks parent owner)
+      match /revisions/{revId} {
+        allow get: if isValidId(docId) && isValidId(revId)
+          && isSignedIn()
+          && get(/databases/$(database)/documents/documents/$(docId)).data.ownerId == request.auth.uid;
+        allow list: if isValidId(docId)
+          && isSignedIn()
+          && get(/databases/$(database)/documents/documents/$(docId)).data.ownerId == request.auth.uid;
+        allow create: if isValidId(docId) && isValidId(revId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/documents/$(docId))
+          && get(/databases/$(database)/documents/documents/$(docId)).data.ownerId == request.auth.uid
+          && isValidDocumentRevision(incoming(), docId)
+          && incoming().id == revId
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // 3. CP & TP Bank
+    match /cpBank/{cpId} {
+      allow get: if isValidId(cpId) && isSignedIn() && (
+        existing().isOfficial == true || existing().ownerId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        existing().isOfficial == true || existing().ownerId == request.auth.uid
+      );
+      allow create: if isValidId(cpId)
+        && isVerifiedUser()
+        && isValidCpEntry(incoming())
+        && incoming().id == cpId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(cpId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && existing().isOfficial == false
+        && isValidCpEntry(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'jenjang', 'fase', 'mataPelajaran', 'elemen', 'kodeCp',
+          'bunyiCp', 'sumberDokumen', 'tahun', 'statusVerifikasi',
+          'tujuanPembelajaran', 'updatedAt'
+        ]);
+      allow delete: if isValidId(cpId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && existing().isOfficial == false;
+    }
+
+    // 4. Media Assets
+    match /mediaAssets/{assetId} {
+      allow get: if isValidId(assetId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(assetId)
+        && isVerifiedUser()
+        && isValidMediaAsset(incoming())
+        && incoming().id == assetId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(assetId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // 5. Activity Logs
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidActivityLog(incoming())
+        && incoming().id == logId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(logId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}
